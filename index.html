@@ -53,10 +53,19 @@ header .btn { white-space: nowrap; flex: 0 0 auto; }
 .tag { position: absolute; top: 10px; font-size: 12px; font-weight: 600; background: rgba(0,0,0,.55); color: #fff;
   padding: 3px 8px; border-radius: 999px; pointer-events: none; }
 .tag.l { left: 10px; } .tag.r { right: 10px; }
+.stage.picking { cursor: crosshair; }
+.marker { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; border: 3px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.5), inset 0 0 0 1px rgba(0,0,0,.5); pointer-events: none; }
 .busy { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.35); color: #fff; font-weight: 600; }
 
 .info { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--sub); font-size: 14px; margin: 10px 2px 4px; }
 .info b { color: var(--text); font-weight: 600; }
+.info .ok { color: var(--text); }
+
+/* スポイト */
+.tools { display: flex; gap: 10px; margin-top: 8px; }
+.tools .btn { flex: 1 1 auto; }
+.btn.sub[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 
 /* 写真の一覧 */
 .strip { display: flex; gap: 8px; overflow-x: auto; padding: 10px 2px; scrollbar-width: none; }
@@ -72,6 +81,15 @@ header .btn { white-space: nowrap; flex: 0 0 auto; }
 .row label { display: flex; justify-content: space-between; font-size: 15px; }
 .row label span:last-child { color: var(--sub); font-variant-numeric: tabular-nums; }
 input[type=range] { width: 100%; margin: 10px 0 2px; accent-color: var(--accent); height: 28px; }
+.switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; cursor: pointer; }
+.switch small { display: block; color: var(--sub); font-size: 12px; line-height: 1.4; }
+.switch input { appearance: none; -webkit-appearance: none; flex: 0 0 auto; width: 51px; height: 31px; border-radius: 999px; margin: 0;
+  background: var(--track); position: relative; cursor: pointer; transition: background .2s; }
+.switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%;
+  background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,.25); transition: transform .2s; }
+.switch input:checked { background: var(--accent); }
+.switch input:checked::after { transform: translateX(20px); }
+.switch input:disabled { opacity: .45; }
 .hint { display: flex; justify-content: space-between; font-size: 12px; color: var(--sub); }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .actions .btn { flex: 1 1 140px; }
@@ -101,12 +119,20 @@ input[type=range] { width: 100%; margin: 10px 0 2px; accent-color: var(--accent)
       <canvas id="orig" class="orig" aria-hidden="true"></canvas>
       <div class="split" id="split"></div>
       <span class="tag l">補正前</span><span class="tag r">補正後</span>
+      <div class="marker" id="marker" hidden></div>
       <div class="busy" id="busy" hidden>処理中…</div>
     </div>
     <div class="info" id="info"></div>
+    <div class="tools">
+      <button id="eyedrop" class="btn sub" type="button" aria-pressed="false">スポイト：白い所をタップして補正</button>
+    </div>
     <div class="strip" id="strip" aria-label="選んだ写真"></div>
 
     <div class="card ctl">
+      <div class="row">
+        <label class="switch" for="skin"><span>人物の肌を自然な色に<small>部屋の壁の色などに引っぱられて、肌が青白く・緑っぽくなるのを防ぎます</small></span>
+          <input id="skin" type="checkbox" role="switch"></label>
+      </div>
       <div class="row">
         <label for="strength"><span>補正の強さ</span><span id="v-strength"></span></label>
         <input id="strength" type="range" min="0" max="100" step="1">
@@ -130,7 +156,7 @@ input[type=range] { width: 100%; margin: 10px 0 2px; accent-color: var(--accent)
       <button id="save" class="btn" type="button">保存する</button>
       <button id="saveAll" class="btn" type="button" hidden>まとめて保存</button>
     </div>
-    <p class="foot">写真の上を左右になぞると、補正前と補正後を見比べられます。保存した写真には撮影日時などの情報（Exif）は残りません。</p>
+    <p class="foot">写真の上を左右になぞると、補正前と補正後を見比べられます。自動でうまくいかないときは「スポイト」で、白い服・壁・紙など本来は白やグレーの所をタップしてください。保存した写真には撮影日時などの情報（Exif）は残りません。</p>
   </section>
 </main>
 

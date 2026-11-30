@@ -1,7 +1,7 @@
 // 画面の動き（写真の読み込み・表示・保存）
-import { estimateIlluminant, computeGains, applyGains, estimateCCT } from './wb.js';
+import { estimateIlluminant, computeGains, applyGains, estimateCCT, skinGuard, sampleIlluminant } from './wb.js';
 
-const DEFAULT = { strength: 85, temp: 0, tint: 0 };
+const DEFAULT = { strength: 85, temp: 0, tint: 0, skin: true };
 const PREVIEW_MAX = 1600;        // 画面表示用の大きさ（長い辺）
 const ESTIMATE_MAX = 400;        // 光源を推定するときの大きさ
 const MAX_PIXELS = 16_000_000;   // iPhone の Safari で扱える画像の大きさの上限
@@ -13,12 +13,14 @@ const el = {
   info: $('info'), strip: $('strip'), toast: $('toast'),
   strength: $('strength'), temp: $('temp'), tint: $('tint'),
   vStrength: $('v-strength'), vTemp: $('v-temp'), vTint: $('v-tint'),
+  skin: $('skin'), eyedrop: $('eyedrop'), marker: $('marker'),
   reset: $('reset'), applyAll: $('applyAll'), save: $('save'), saveAll: $('saveAll'),
 };
 
 const items = [];
 let cur = -1;
 let splitPos = 0.5;
+let picking = false; // スポイトで場所を選んでいるところ
 const ready = new Map(); // 保存用に作った画像のとっておき（key → File）
 
 // ---------- 読み込み ----------
@@ -53,10 +55,13 @@ async function loadItem(file) {
 
   const preview = drawScaled(img, w, h, PREVIEW_MAX);
   const small = drawScaled(img, w, h, ESTIMATE_MAX);
-  const est = estimateIlluminant(small.getContext('2d').getImageData(0, 0, small.width, small.height).data);
+  const smallData = small.getContext('2d').getImageData(0, 0, small.width, small.height).data;
+  const est = estimateIlluminant(smallData);
+  const skin = skinGuard(smallData, est);
   const thumb = drawScaled(img, w, h, 160);
   return {
-    file, url, img, w, h, est, cct: estimateCCT(est),
+    file, url, img, w, h, est, skin, cct: estimateCCT(est),
+    pick: null, // スポイトで選んだ場所 { x, y（0〜1）, est }
     previewData: preview.getContext('2d').getImageData(0, 0, preview.width, preview.height),
     thumbUrl: thumb.toDataURL('image/jpeg', 0.8),
     opt: { ...DEFAULT },
@@ -92,6 +97,7 @@ function updateMulti() {
 
 function select(i) {
   cur = i;
+  setPicking(false);
   [...el.strip.children].forEach((b, k) => b.setAttribute('aria-current', String(k === i)));
   const it = items[i];
   const { width, height } = it.previewData;
@@ -104,6 +110,11 @@ function select(i) {
 }
 
 function showInfo(it) {
+  if (it.pick) {
+    const k = Math.round(estimateCCT(it.pick.est) / 100) * 100;
+    el.info.innerHTML = `<span class="ok">タップした場所を白・グレーの基準にして補正しています</span><span>その場所の光の色：<b>約 ${k.toLocaleString()}K</b></span>`;
+    return;
+  }
   const k = Math.round(it.cct / 100) * 100;
   let kind = '';
   if (k < 3300) kind = '電球のような光';
@@ -113,13 +124,16 @@ function showInfo(it) {
   else if (k < 9000) kind = '曇りの日の光';
   else kind = '日陰・青っぽい光';
   const low = it.est.confidence < 0.05 ? '<span>白っぽい部分が少ない写真のため、推定はおおまかです</span>' : '';
-  el.info.innerHTML = `<span>推定した光の色：<b>約 ${k.toLocaleString()}K</b>（${kind}）</span>${low}`;
+  const adj = it.opt.skin && it.skin.found && Math.abs(it.skin.dT) + Math.abs(it.skin.dM) > 0.03
+    ? '<span class="ok">人物の肌が自然な色になるよう調整しました</span>' : '';
+  el.info.innerHTML = `<span>推定した光の色：<b>約 ${k.toLocaleString()}K</b>（${kind}）</span>${adj}${adj ? '' : low}`;
 }
 
 // ---------- 調整 ----------
 function syncSliders() {
   const o = items[cur].opt;
   el.strength.value = o.strength; el.temp.value = o.temp; el.tint.value = o.tint;
+  el.skin.checked = o.skin; el.skin.disabled = !!items[cur].pick;
   labels();
 }
 function labels() {
@@ -136,16 +150,28 @@ for (const key of ['strength', 'temp', 'tint']) {
     scheduleRender();
   });
 }
-el.reset.onclick = () => { if (cur < 0) return; items[cur].opt = { ...DEFAULT }; syncSliders(); render(); };
+el.skin.addEventListener('change', () => {
+  if (cur < 0) return;
+  items[cur].opt.skin = el.skin.checked;
+  render(); showInfo(items[cur]);
+});
+el.reset.onclick = () => {
+  if (cur < 0) return;
+  const it = items[cur];
+  it.opt = { ...DEFAULT }; it.pick = null;
+  setPicking(false); syncSliders(); render(); showInfo(it);
+};
 el.applyAll.onclick = () => {
   if (cur < 0) return;
   for (const it of items) it.opt = { ...items[cur].opt };
   toast(`${items.length}枚すべてに同じ調整をしました`);
 };
 
-const gainsOf = (it) => computeGains(it.est, {
-  strength: it.opt.strength / 100, temp: it.opt.temp, tint: it.opt.tint,
-});
+const gainsOf = (it) => {
+  const o = { strength: it.opt.strength / 100, temp: it.opt.temp, tint: it.opt.tint };
+  if (it.pick) return computeGains(it.pick.est, { ...o, exact: true });
+  return computeGains(it.est, { ...o, skin: it.opt.skin ? it.skin : null });
+};
 
 let raf = 0;
 function scheduleRender() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); }); }
@@ -166,6 +192,39 @@ function layoutSplit() {
   const x = r.left - sr.left + r.width * splitPos;
   el.split.style.left = `${x - 1}px`;
   el.orig.style.clipPath = `inset(0 ${(1 - splitPos) * 100}% 0 0)`;
+  const p = items[cur].pick;
+  el.marker.hidden = !p;
+  if (p) {
+    el.marker.style.left = `${r.left - sr.left + r.width * p.x}px`;
+    el.marker.style.top = `${r.top - sr.top + r.height * p.y}px`;
+  }
+}
+
+// ---------- スポイト ----------
+function setPicking(on) {
+  picking = on;
+  el.eyedrop.setAttribute('aria-pressed', String(on));
+  el.eyedrop.textContent = on ? '写真の白・グレーの所をタップ（やめる）' : 'スポイト：白い所をタップして補正';
+  el.stage.classList.toggle('picking', on);
+}
+el.eyedrop.onclick = () => {
+  if (cur < 0) return;
+  setPicking(!picking);
+  if (picking) toast('白い服・壁・紙など、本来は白やグレーの所をタップしてください');
+};
+function pickAt(e) {
+  const it = items[cur];
+  const r = el.view.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  if (x < 0 || x > 1 || y < 0 || y > 1) return;
+  const { width, height, data } = it.previewData;
+  const est = sampleIlluminant(data, width, height, x * width, y * height, Math.max(2, Math.min(width, height) * 0.012));
+  setPicking(false);
+  el.toast.hidden = true;
+  if (!est) { toast('明るすぎる（白く飛んでいる）か暗すぎる場所です。別の場所を選んでください'); return; }
+  it.pick = { x, y, est };
+  it.opt.strength = 100; // 選んだ場所がちょうど白・グレーになるように
+  syncSliders(); render(); showInfo(it);
 }
 new ResizeObserver(() => { if (cur >= 0) layoutSplit(); }).observe(el.view);
 
@@ -175,13 +234,15 @@ function moveSplit(e) {
   splitPos = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
   layoutSplit();
 }
-el.stage.addEventListener('pointerdown', (e) => { dragging = true; el.stage.setPointerCapture(e.pointerId); moveSplit(e); });
+el.stage.addEventListener('pointerdown', (e) => {
+  if (picking) { pickAt(e); return; }
+  dragging = true; el.stage.setPointerCapture(e.pointerId); moveSplit(e); });
 el.stage.addEventListener('pointermove', (e) => { if (dragging) moveSplit(e); });
 el.stage.addEventListener('pointerup', () => { dragging = false; });
 el.stage.addEventListener('pointercancel', () => { dragging = false; });
 
 // ---------- 保存 ----------
-const keyOf = (it) => `${items.indexOf(it)}:${it.opt.strength}:${it.opt.temp}:${it.opt.tint}`;
+const keyOf = (it) => `${items.indexOf(it)}:${JSON.stringify(it.opt)}:${it.pick ? `${it.pick.x},${it.pick.y}` : ''}`;
 
 async function exportItem(it) {
   const key = keyOf(it);
